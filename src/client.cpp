@@ -1,5 +1,30 @@
+#include <cstdlib>
 #include <iostream>
+
+#define ASIO_NO_EXCEPTIONS 1
 #include <asio.hpp>
+
+namespace asio {
+ASIO_INLINE_NAMESPACE_BEGIN
+namespace detail {
+
+template <typename Exception>
+[[noreturn]] void throw_exception(const Exception &exception)
+{
+    if constexpr (requires { exception.what(); })
+    {
+        std::cerr << "asio: " << exception.what() << std::endl;
+    }
+    else
+    {
+        std::cerr << "asio: exception" << std::endl;
+    }
+    std::abort();
+}
+
+} // namespace detail
+ASIO_INLINE_NAMESPACE_END
+} // namespace asio
 
 #include "protocol.hpp"
 #include "openvdb_utils.hpp"
@@ -99,10 +124,11 @@ int main(int argc, char **argv)
     tree.setValue(openvdb::Coord(2, 2, 2), 3.0f);
 
     std::vector<char> grid_buffer;
-    if (!write_grid_to_buffer(test_grid, grid_buffer))
+    const errno_t grid_error = write_grid_to_buffer(test_grid, grid_buffer);
+    if (grid_error != 0)
     {
-        std::cout << "--> Error: serializing grid." << std::endl;
-        return 1;
+        std::cerr << "--> Error: serializing grid: " << grid_error << std::endl;
+        return grid_error;
     }
 
     // create a vdb message:
@@ -117,11 +143,23 @@ int main(int argc, char **argv)
     asio::io_context io_context;
 
     asio::ip::tcp::resolver resolver(io_context);
-    asio::ip::tcp::resolver::results_type endpoints = 
-        resolver.resolve("127.0.0.1", "47777");
+    asio::error_code resolve_error;
+    asio::ip::tcp::resolver::results_type endpoints =
+        resolver.resolve("127.0.0.1", "47777", resolve_error);
+    if (resolve_error)
+    {
+        std::cerr << "resolve failed: " << resolve_error.message() << std::endl;
+        return resolve_error.value();
+    }
 
     client_socket = new asio::ip::tcp::socket(io_context);
-    asio::connect(*client_socket, endpoints);
+    asio::error_code connect_error;
+    asio::connect(*client_socket, endpoints, connect_error);
+    if (connect_error)
+    {
+        std::cerr << "connect failed: " << connect_error.message() << std::endl;
+        return connect_error.value();
+    }
 
     // keep io_context alive:
     timer = new asio::steady_timer(io_context);

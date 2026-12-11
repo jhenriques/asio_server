@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cerrno>
+
 #if defined WIN32
 #include <winsock2.h>
 #else
@@ -12,6 +14,8 @@ typedef enum
     INVALID = 0,
     TEXT_MESSAGE,
     VDB_GRID,
+    PLACEMENT_SAMPLE,
+    PLACEMENT_RESULT,
 } message_type;
 
 

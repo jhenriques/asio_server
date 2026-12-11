@@ -3,6 +3,11 @@
 // @author: José Henriques 2026
 // All rights belong to the author.
 
+#include <cerrno>
+#include <iostream>
+#include <sstream>
+#include <vector>
+
 #include <openvdb/openvdb.h>
 #include <openvdb/io/Stream.h>
 
@@ -41,35 +46,62 @@
 
 // TODO(jhenriques): this is probably not a float grid in the final version:
 // NOTE(jhenriques): input buffer will be cleared if gris is valid (not null)
-bool write_grid_to_buffer(openvdb::FloatGrid::Ptr grid, std::vector<char> &buffer)
+errno_t write_grid_to_buffer(openvdb::FloatGrid::Ptr grid, std::vector<char> &buffer)
 {
     if (!grid)
     {
-        return false;
+        std::cerr << "write_grid_to_buffer: null grid" << std::endl;
+        return EINVAL;
     }
 
     buffer.clear();
 
-    std::ostringstream ostr(std::ios_base::binary);   // binary mode is required
-    openvdb::io::Stream(ostr).write({grid});    // TODO(jhenriques): this shit throws...
+    std::ostringstream ostr(std::ios_base::binary);
+    openvdb::io::Stream(ostr).write({grid});
 
-    std::string tmp_str = ostr.str();
-    buffer.insert(buffer.begin(), tmp_str.begin(), tmp_str.end());
-
-    return true;
+    const std::string bytes = ostr.str();
+    buffer.assign(bytes.begin(), bytes.end());
+    return 0;
 }
 
-openvdb::FloatGrid::Ptr read_grid_from_buffer(const std::vector<char> &buffer)
+errno_t read_grids_from_buffer(const std::vector<char> &buffer, openvdb::GridPtrVecPtr &grids)
 {
-    std::istringstream istr(std::string(buffer.begin(), buffer.end()), std::ios_base::binary);
+    grids.reset();
 
-    // This is sequential and loads all grids. It is better that using readGrid()!
-    openvdb::GridPtrVecPtr grids = openvdb::io::Stream(istr).getGrids();
-    if (!grids || grids->empty())
+    std::istringstream istr(std::string(buffer.begin(), buffer.end()), std::ios_base::binary);
+    grids = openvdb::io::Stream(istr).getGrids();
+
+    if (!grids)
     {
-        return nullptr;
+        std::cerr << "read_grids_from_buffer: stream returned no grids" << std::endl;
+        return EINVAL;
     }
 
-    // For now, I know there is only one grid. Later, I might want to revise this
-    return openvdb::gridPtrCast<openvdb::FloatGrid>((*grids)[0]);
+    return 0;
+}
+
+errno_t read_grid_from_buffer(const std::vector<char> &buffer, openvdb::FloatGrid::Ptr &grid)
+{
+    grid.reset();
+
+    openvdb::GridPtrVecPtr grids;
+    const errno_t error = read_grids_from_buffer(buffer, grids);
+    if (error != 0)
+    {
+        return error;
+    }
+    if (grids->empty())
+    {
+        std::cerr << "read_grid_from_buffer: stream contained no grids" << std::endl;
+        return EINVAL;
+    }
+
+    grid = openvdb::gridPtrCast<openvdb::FloatGrid>((*grids)[0]);
+    if (!grid)
+    {
+        std::cerr << "read_grid_from_buffer: first grid is not a float grid" << std::endl;
+        return EINVAL;
+    }
+
+    return 0;
 }
